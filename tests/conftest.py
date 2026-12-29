@@ -77,6 +77,15 @@ def chave(db):
     return chave
 
 
+@pytest.fixture()
+def outro_usuario(db):
+    user = Usuario(nome='Outra Pessoa', email='outra@escola.com', tipo='Comum', aprovado=True)
+    user.set_password('Senha@123')
+    db.session.add(user)
+    db.session.commit()
+    return user
+
+
 def login(client, email, senha):
     return client.post(
         '/auth/login',

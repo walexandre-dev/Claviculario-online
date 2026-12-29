@@ -2,7 +2,7 @@
 
 ## 📝 Visão Geral
 
-`Claviculario_v3` é uma aplicação web em Python/Flask para controle de empréstimo de chaves em escolas ou instituições. Ela oferece:
+`Claviculario_v3` é uma aplicação web em Python/Flask para controle de empréstimo de chaves em escolas, empresas ou instituições. Ela oferece:
 
 - cadastro e aprovação de usuários (Admin/Comum)
 - empréstimo e devolução de chaves
@@ -13,154 +13,82 @@
 
 ## 🚀 Recursos Principais
 
-1. Autenticação segura (login/registro) com validação de e-mail e senha.
-2. Gerenciamento de usuários:
-   - Admin aprova/rejeita cadastros
-   - Admin bane e desbana usuários
-   - Admin cria usuários manualmente
-3. Gerenciamento de chaves:
-   - cadastrar, excluir, retirar e devolver
-   - status: Disponível, Em Uso, Pendente
-4. Histórico de movimentações com filtro por período.
-5. Relatório em PDF do histórico de empréstimos.
-6. Verificação de sessão por token (limite máximo por usuário e expiração automática).
+- **Empréstimo:** retirada com prazo, aviso de atraso, devolução confirmada ou recusada pelo administrador. Só quem retirou a chave (ou um administrador) pode devolvê-la.
+- **Chaves:** cadastro, edição, localização no quadro, busca e filtros. Excluir uma chave mantém o histórico.
+- **Usuários:** cadastro com aprovação, banimento, senha temporária com troca obrigatória e controle de dispositivos conectados.
+- **Relatórios:** histórico por período e exportação em PDF, no fuso configurado.
 
-## 📁 Estrutura do Projeto
-
-- `run.py` - inicializa a aplicação
-- `config.py` - configurações gerais (secret key, banco de dados)
-- `requirements.txt` - dependências Python
-- `app/`
-  - `__init__.py` - factory app, blueprints, sessão global
-  - `extensions.py` - instâncias `db`, `login_manager`, `csrf`
-  - `models.py` - definição de modelos: `Usuario`, `Chave`, `Movimentacao`, `SessaoAtiva`
-  - `auth/` - rotas de autenticação
-  - `admin/` - rotas de administração
-  - `chaves/` - rotas de controle de chaves
-  - `utils/pdf.py` - geração de relatório PDF
-- `templates/` - HTML das páginas (login, cadastro, painel, etc.)
-- `logs/` - logs da aplicação (se configurado)
-
-## ⚙️ Instalação Rápida
-
-1. Clone o repositório:
-
-```bash
-git clone <url-do-repositório>
-cd claviculario_v3
-```
-
-2. Crie e ative um ambiente virtual:
-
-Windows:
-
-```powershell
-python -m venv .venv
-.venv\Scripts\activate
-```
-
-Linux/macOS:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-3. Instale dependências (use `requirements-dev.txt` se for rodar testes/lint):
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-# ou, para desenvolvimento:
-python -m pip install -r requirements-dev.txt
-```
-
-## 🛠️ Configuração Básica
-
-Toda a configuração vem de variáveis de ambiente (nunca de valores fixos no código). Copie o arquivo de exemplo e ajuste:
+## 🐳 Subir o protótipo (Docker)
 
 ```bash
 cp .env.example .env
+# preencha SECRET_KEY e POSTGRES_PASSWORD no .env; gere cada uma com:
+openssl rand -hex 32
+
+docker compose up --build -d
+docker compose exec app flask criar-admin
 ```
 
-Principais variáveis (veja `.env.example` para a lista completa):
+Acesse `http://localhost:8000`. As migrações rodam sozinhas ao iniciar. Não há usuário nem senha padrão.
 
-- `SECRET_KEY` — obrigatória fora do modo debug. Gere uma com:
-  `python -c "import secrets; print(secrets.token_hex(32))"`
-- `FLASK_DEBUG` — `1` para desenvolvimento local (nunca em produção).
-- `DATABASE_URL` — string de conexão (padrão: SQLite local).
-- `MAX_SESSOES_POR_USUARIO` — limite de sessões simultâneas por usuário.
-- `SESSION_COOKIE_SECURE` — defina `1` quando a aplicação rodar atrás de HTTPS.
-
-Sem `SECRET_KEY` definida e sem `FLASK_DEBUG=1`, a aplicação falha ao subir com um erro claro, em vez de usar uma chave padrão insegura.
-
-## ▶️ Como Executar
-
-1. Inicie a base de dados e dados iniciais (rodar uma única vez):
+Backup e restauração:
 
 ```bash
-FLASK_DEBUG=1 python run.py
+docker compose exec -T db pg_dump -U claviculario claviculario > backup.sql
+docker compose exec -T db psql -U claviculario claviculario < backup.sql   # em um banco vazio
 ```
 
-Acesse no navegador:
+Para expor fora da rede local, coloque um proxy reverso com HTTPS à frente e defina `SESSION_COOKIE_SECURE=1` e `TRUSTED_PROXIES=1`.
 
-`http://127.0.0.1:5000/setup`
+## 💻 Desenvolvimento local
 
-2. Abra o sistema:
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env               # defina FLASK_DEBUG=1
 
-`http://127.0.0.1:5000/`
+flask --app run db upgrade
+flask --app run popular-demo       # mostra as senhas geradas no terminal
+python run.py
+```
 
-## 🔐 Credenciais Iniciais
+Todas as variáveis estão descritas em `.env.example`. Sem `SECRET_KEY` e sem `FLASK_DEBUG=1`, a aplicação não sobe.
 
-Após `/setup`, ficam disponíveis:
+## 🔄 Atualizar uma instalação existente
 
-- Admin: `admin@escola.com` / `Admin@123`
-- Usuário Comum: `joao@escola.com` / `Joao@123`
+Faça uma cópia do arquivo do banco antes.
 
-## 🧭 Rotas Principais
+- **Banco v3 criado pelo antigo `/setup`:** marque o esquema atual e aplique o restante.
+  ```bash
+  flask --app run db stamp 0001
+  flask --app run db upgrade
+  ```
+  Se as contas `admin@escola.com` e `joao@escola.com` existirem, troque as senhas ou bana as contas: elas eram públicas.
+- **Banco do MVP (`instance/banco.db`):** com o banco novo vazio, rode `flask --app run db upgrade` e `python migrate.py`.
 
-- `/` → redireciona para painel
-- `/auth/login` → login
-- `/auth/registrar` → cadastro de usuário
-- `/auth/aguardando-aprovacao` → tela de espera até aprovação
-- `/auth/minhas-sessoes` → lista sessões ativas do usuário
-- `/chaves/painel` → painel de chaves e histórico
-- `/admin/usuarios` → gerenciamento Admin de usuários
-- `/setup` → inicializa banco e dados de exemplo
+## 📁 Estrutura
+
+- `app/chaves/servico.py`: regras de retirada e devolução
+- `app/chaves/`, `app/auth/`, `app/admin/`: rotas
+- `app/utils/`: validações, fuso horário e PDF
+- `app/cli.py`: comandos `criar-admin` e `popular-demo`
+- `migrations/`: versões do banco (Alembic)
 
 ## 🧪 Testes e Lint
 
-Suíte automatizada com pytest e lint com ruff (ambos rodam no CI a cada push/PR):
-
 ```bash
-python -m pip install -r requirements-dev.txt
 pytest -q
 ruff check .
 ```
 
-Roteiro manual complementar:
-
-- Login como Admin e Comum
-- Aprovar/Rejeitar/banir usuários
-- Cadastrar/Excluir chaves
-- Retirar/Devolver/Confirmar devolução
-- Filtrar histórico e exportar PDF
-- Checar expiração de sessão ao ficar inativo
-
-## ❗ Dicas de Operação
-
-- Use senha forte e variáveis de ambiente em produção (veja `.env.example`).
-- Não deixe `SECRET_KEY` pública nem versionada no `.env`.
-- Use banco PostgreSQL/MySQL se for ambiente que não seja local.
-- Se usar SQLite, garanta permissão de escrita em `app.db`.
-- Nunca rode com `FLASK_DEBUG=1` em produção (expõe o debugger interativo do Werkzeug, que permite execução remota de código).
-- Não use o servidor de desenvolvimento do Flask (`python run.py`) em produção; sirva a aplicação com um WSGI server, ex.: `gunicorn -w 4 run:app`.
+Os testes de PostgreSQL, incluindo o de retiradas simultâneas, só rodam com `TEST_POSTGRES_URL` definida. Use um banco descartável, porque eles apagam as tabelas. No CI eles rodam sempre.
 
 ## 🛑 Problemas Comuns
 
-- `sqlalchemy.exc.OperationalError`: string de conexão errada
-- `TemplateNotFound`: caminho errado no `template_folder` ou arquivos ausentes
-- `RuntimeError (working outside of request context)`: execute rotas via navegador/postman, não por shell
+- **O login volta para a tela de login:** `SESSION_COOKIE_SECURE=1` com acesso por HTTP.
+- **`table usuario already exists` ao migrar:** o banco foi criado pelo antigo `/setup`; veja "Atualizar uma instalação existente".
+- **Tela sem estilo:** os navegadores precisam de internet, porque Bootstrap, ícones e fontes vêm de CDN.
 
 ## 📄 Licença e Contato
 

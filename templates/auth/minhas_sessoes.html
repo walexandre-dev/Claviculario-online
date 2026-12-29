@@ -51,7 +51,7 @@
         {% set other_count = sessoes|selectattr('token_sessao', 'ne', token_atual)|list|length %}
         {% if other_count > 0 %}
         <form action="{{ url_for('auth.revogar_todas_outras') }}" method="POST"
-              onsubmit="return confirm('Desconectar todos os outros {{ other_count }} dispositivo(s)?');">
+              data-confirm="Desconectar todos os outros {{ other_count }} dispositivo(s)?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="revoke-all-btn">
                 <i class="fas fa-power-off"></i>
@@ -107,11 +107,11 @@
                         </span>
                         <span class="session-meta-item">
                             <i class="fas fa-calendar-plus"></i>
-                            Login: {{ sessao.criado_em.strftime('%d/%m/%Y %H:%M') if sessao.criado_em else '—' }}
+                            Login: {{ sessao.criado_em|local }}
                         </span>
                         <span class="session-meta-item">
                             <i class="fas fa-hourglass-end"></i>
-                            Expira: {{ sessao.expira_em.strftime('%d/%m/%Y') if sessao.expira_em else '—' }}
+                            Expira: {{ sessao.expira_em|local('%d/%m/%Y') }}
                         </span>
                     </div>
                 </div>
@@ -119,7 +119,7 @@
                 <div class="session-actions">
                     {% if not is_current %}
                     <form action="{{ url_for('auth.revogar_sessao', sessao_id=sessao.id) }}" method="POST"
-                          onsubmit="return confirm('Desconectar este dispositivo?');">
+                          data-confirm="Desconectar este dispositivo?">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="revoke-btn" title="Desconectar">
                             <i class="fas fa-sign-out-alt"></i>

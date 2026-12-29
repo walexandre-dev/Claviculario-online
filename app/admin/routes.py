@@ -1,27 +1,17 @@
-from functools import wraps
-
-from flask import flash, redirect, render_template, request, url_for
+from flask import flash, make_response, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app.admin import bp
 from app.extensions import db
-from app.models import SessaoAtiva, Usuario
-
-# ─── Decorator admin ──────────────────────────────────────────────────────
-
-def admin_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if not current_user.is_authenticated:
-            return redirect(url_for('auth.login'))
-        if not current_user.aprovado:
-            return redirect(url_for('auth.aguardando_aprovacao'))
-        if not current_user.is_admin:
-            flash('Acesso restrito a administradores.', 'danger')
-            return redirect(url_for('chaves.index'))
-        return f(*args, **kwargs)
-    return decorated_function
-
+from app.models import Movimentacao, SessaoAtiva, Usuario
+from app.utils.seguranca import (
+    TIPOS_USUARIO,
+    admin_required,
+    gerar_senha_temporaria,
+    validar_email,
+    validar_nome,
+    validar_senha,
+)
 
 # ─── Painel de Usuários ───────────────────────────────────────────────────
 
@@ -67,7 +57,12 @@ def rejeitar_usuario(user_id):
     if not user:
         flash('Usuário não encontrado.', 'danger')
         return redirect(url_for('admin.usuarios'))
-    # Remover sessões e excluir usuário rejeitado
+    if user.aprovado:
+        flash('Um usuário ativo precisa ser banido antes de ser excluído.', 'danger')
+        return redirect(url_for('admin.usuarios'))
+    if Movimentacao.query.filter_by(usuario_id=user.id, data_devolucao=None).first():
+        flash(f'"{user.nome}" ainda está com uma chave. Registre a devolução antes de excluir.', 'danger')
+        return redirect(url_for('admin.usuarios'))
     db.session.delete(user)
     db.session.commit()
     flash(f'Cadastro de "{user.nome}" rejeitado e removido.', 'warning')
@@ -121,15 +116,16 @@ def novo_usuario():
         senha = request.form.get('senha', '')
         tipo  = request.form.get('tipo', 'Comum')
 
-        if not nome or not email or not senha:
-            flash('Todos os campos são obrigatórios.', 'warning')
-            return redirect(url_for('admin.novo_usuario'))
+        erro = validar_nome(nome) or validar_email(email) or validar_senha(senha)
+        if not erro and tipo not in TIPOS_USUARIO:
+            erro = 'Nível de permissão inválido.'
+        if not erro and Usuario.query.filter_by(email=email).first():
+            erro = 'Já existe um usuário com este e-mail.'
+        if erro:
+            flash(erro, 'danger')
+            return render_template('admin/cadastro_usuario.html', nome=nome, email=email)
 
-        if Usuario.query.filter_by(email=email).first():
-            flash('Já existe um usuário com este e-mail.', 'danger')
-            return redirect(url_for('admin.novo_usuario'))
-
-        novo = Usuario(nome=nome, email=email, tipo=tipo, aprovado=True)
+        novo = Usuario(nome=nome, email=email, tipo=tipo, aprovado=True, trocar_senha=True)
         novo.set_password(senha)
         db.session.add(novo)
         db.session.commit()
@@ -137,3 +133,24 @@ def novo_usuario():
         return redirect(url_for('admin.usuarios'))
 
     return render_template('admin/cadastro_usuario.html')
+
+
+@bp.route('/usuarios/redefinir-senha/<int:user_id>', methods=['POST'])
+@login_required
+@admin_required
+def redefinir_senha(user_id):
+    user = db.get_or_404(Usuario, user_id)
+    if user.id == current_user.id:
+        flash('Use "Alterar senha" para trocar a sua própria senha.', 'info')
+        return redirect(url_for('auth.alterar_senha'))
+
+    senha = gerar_senha_temporaria()
+    user.set_password(senha)
+    user.trocar_senha = True
+    SessaoAtiva.query.filter_by(usuario_id=user.id).delete()
+    db.session.commit()
+
+    # Exibida só nesta resposta; num flash ela iria parar no cookie de sessão.
+    resposta = make_response(render_template('admin/senha_redefinida.html', user=user, senha=senha))
+    resposta.headers['Cache-Control'] = 'no-store'
+    return resposta

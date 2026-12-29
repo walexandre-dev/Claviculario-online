@@ -55,11 +55,11 @@
 
                 <div class="field-group">
                     <label class="field-label"><i class="fas fa-user"></i> Nome Completo</label>
-                    <input type="text" name="nome" class="form-control" placeholder="Ex: Maria Aparecida Souza" required>
+                    <input type="text" name="nome" class="form-control" value="{{ nome or '' }}" maxlength="100" placeholder="Ex: Maria Aparecida Souza" required>
                 </div>
                 <div class="field-group">
                     <label class="field-label"><i class="fas fa-envelope"></i> E-mail de Acesso</label>
-                    <input type="email" name="email" class="form-control" placeholder="usuario@instituicao.com" required>
+                    <input type="email" name="email" class="form-control" value="{{ email or '' }}" maxlength="100" placeholder="usuario@instituicao.com" required>
                 </div>
                 <div class="field-group">
                     <label class="field-label"><i class="fas fa-lock"></i> Senha Inicial</label>
@@ -69,7 +69,7 @@
                             <i class="fas fa-eye" id="pwdEye"></i>
                         </button>
                     </div>
-                    <div class="form-text"><i class="fas fa-info-circle me-1"></i>O usuário poderá alterar sua senha após o primeiro acesso.</div>
+                    <div class="form-text"><i class="fas fa-info-circle me-1"></i>O usuário define uma nova senha no primeiro acesso.</div>
                 </div>
 
                 <div class="divider-label">Nível de Permissão</div>

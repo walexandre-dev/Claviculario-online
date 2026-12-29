@@ -39,6 +39,7 @@
 .btn-ban:hover { background: #374151; color: #fff; border-color: #374151; }
 .btn-unban { background: rgba(var(--accent-primary-rgb), 0.1); color: var(--accent-primary); border: 1px solid rgba(var(--accent-primary-rgb), 0.2); }
 .btn-unban:hover { background: var(--accent-primary); color: #fff; }
+@media (max-width: 576px) { .user-row { flex-wrap: wrap; } .user-actions { width: 100%; } }
 .empty-row { padding: 32px 22px; text-align: center; color: var(--text-muted); font-size: 0.85rem; }
 {% endblock %}
 
@@ -79,7 +80,7 @@
                     <div class="user-email">{{ user.email }}</div>
                     <div class="user-meta">
                         <i class="fas fa-calendar me-1"></i>
-                        Cadastro em {{ user.criado_em.strftime('%d/%m/%Y às %H:%M') if user.criado_em else '—' }}
+                        Cadastro em {{ user.criado_em|local('%d/%m/%Y às %H:%M') }}
                     </div>
                 </div>
                 <div class="user-actions">
@@ -90,7 +91,7 @@
                         </button>
                     </form>
                     <form action="{{ url_for('admin.rejeitar_usuario', user_id=user.id) }}" method="POST" style="display:inline;"
-                          onsubmit="return confirm('Rejeitar e excluir o cadastro de {{ user.nome }}?');">
+                          data-confirm="Rejeitar e excluir o cadastro de {{ user.nome }}?">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="action-btn btn-reject">
                             <i class="fas fa-times"></i> Rejeitar
@@ -134,13 +135,20 @@
                     <div class="user-email">{{ user.email }}</div>
                     <div class="user-meta">
                         <i class="fas fa-calendar me-1"></i>
-                        Ativo desde {{ user.criado_em.strftime('%d/%m/%Y') if user.criado_em else '—' }}
+                        Ativo desde {{ user.criado_em|local('%d/%m/%Y') }}
                     </div>
                 </div>
                 <div class="user-actions">
                     {% if user.id != current_user.id %}
+                    <form action="{{ url_for('admin.redefinir_senha', user_id=user.id) }}" method="POST" style="display:inline;"
+                          data-confirm="Gerar uma senha temporária para {{ user.nome }}? A senha atual deixa de funcionar.">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="action-btn btn-unban">
+                            <i class="fas fa-lock"></i> Redefinir senha
+                        </button>
+                    </form>
                     <form action="{{ url_for('admin.banir_usuario', user_id=user.id) }}" method="POST" style="display:inline;"
-                          onsubmit="return confirm('Banir {{ user.nome }} e revogar todas as sessões?');">
+                          data-confirm="Banir {{ user.nome }} e revogar todas as sessões?">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="action-btn btn-ban">
                             <i class="fas fa-ban"></i> Banir
@@ -184,7 +192,7 @@
                     </button>
                 </form>
                 <form action="{{ url_for('admin.rejeitar_usuario', user_id=user.id) }}" method="POST" style="display:inline;"
-                      onsubmit="return confirm('Excluir permanentemente {{ user.nome }}?');">
+                      data-confirm="Excluir permanentemente {{ user.nome }}?">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="action-btn btn-reject">
                         <i class="fas fa-trash"></i> Excluir

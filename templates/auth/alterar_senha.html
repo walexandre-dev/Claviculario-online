@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Alterar Senha – Claviculário{% endblock %}
+
+{% block content %}
+<div class="card-modern" style="max-width:480px;margin:24px auto;padding:28px;">
+    <h1 class="section-title">Alterar senha</h1>
+    <p class="text-sec">Mínimo de 8 caracteres, com letras e números. Os outros dispositivos serão desconectados.</p>
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for campo, rotulo, preencher in [
+            ('senha_atual', 'Senha atual', 'current-password'),
+            ('nova_senha', 'Nova senha', 'new-password'),
+            ('confirmar_senha', 'Repita a nova senha', 'new-password')] %}
+        <div class="mb-3">
+            <label class="form-label" for="{{ campo }}">{{ rotulo }}</label>
+            <input type="password" class="form-control" id="{{ campo }}" name="{{ campo }}" autocomplete="{{ preencher }}" maxlength="128" required>
+        </div>
+        {% endfor %}
+        <button type="submit" class="btn-modern btn-modern-primary w-100" style="height:48px;">Salvar nova senha</button>
+    </form>
+</div>
+{% endblock %}

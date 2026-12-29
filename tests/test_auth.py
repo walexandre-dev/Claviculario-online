@@ -1,3 +1,7 @@
+import pytest
+
+from app import create_app
+from config import TestConfig
 from tests.conftest import login
 
 
@@ -61,3 +65,60 @@ def test_registrar_usuario_com_sucesso_fica_pendente(client, db):
     criado = Usuario.query.filter_by(email='novo@escola.com').first()
     assert criado is not None
     assert criado.aprovado is False
+
+
+@pytest.mark.parametrize('destino', [
+    'https://evil.example/x', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/\t/evil.example',
+])
+def test_login_ignora_redirecionamento_externo(client, usuario_ativo, destino):
+    resp = client.post('/auth/login', query_string={'next': destino},
+                       data={'email': 'ativo@escola.com', 'senha': 'Senha@123'})
+    assert resp.headers['Location'] == '/painel'
+
+
+def test_login_respeita_redirecionamento_interno(client, usuario_ativo):
+    resp = client.post('/auth/login', query_string={'next': '/auth/minhas-sessoes'},
+                       data={'email': 'ativo@escola.com', 'senha': 'Senha@123'})
+    assert resp.headers['Location'] == '/auth/minhas-sessoes'
+
+
+def test_setup_publico_nao_existe_mais(client):
+    assert client.get('/setup').status_code == 404
+    assert 'Admin@123' not in client.get('/auth/login').get_data(as_text=True)
+
+
+def test_rate_limit_do_login_nao_bloqueia_colega_da_mesma_rede():
+    class Config(TestConfig):
+        RATELIMIT_ENABLED = True
+
+    app = create_app(Config)
+    with app.app_context():
+        from app.extensions import db, limiter
+        db.create_all()
+        try:
+            client = app.test_client()
+            codigos = [login(client, 'a@escola.com', 'x').status_code for _ in range(11)]
+            assert codigos == [200] * 10 + [429]
+            assert login(client, 'b@escola.com', 'x').status_code == 200
+        finally:
+            limiter.reset()
+            limiter.enabled = False
+
+
+def test_alterar_senha(client, usuario_ativo):
+    login(client, 'ativo@escola.com', 'Senha@123')
+    dados = {'senha_atual': 'errada', 'nova_senha': 'Nova@1234', 'confirmar_senha': 'Nova@1234'}
+    client.post('/auth/alterar-senha', data=dados)
+    assert usuario_ativo.check_password('Senha@123')
+    client.post('/auth/alterar-senha', data={**dados, 'senha_atual': 'Senha@123'})
+    assert usuario_ativo.check_password('Nova@1234')
+
+
+def test_sessao_expirada_ou_revogada_derruba_o_acesso(client, usuario_ativo, db):
+    from app.models import SessaoAtiva
+
+    login(client, 'ativo@escola.com', 'Senha@123')
+    assert client.get('/painel').status_code == 200
+    SessaoAtiva.query.delete()
+    db.session.commit()
+    assert client.get('/painel').status_code == 302

@@ -1,7 +1,8 @@
 import math
-from datetime import datetime
 
 from fpdf import FPDF
+
+from app.utils.tempo import agora_utc, formatar_local
 
 
 class RelatorioPDF(FPDF):
@@ -68,12 +69,12 @@ class RelatorioPDF(FPDF):
         self.set_font('Helvetica', 'B', 10)
         self.set_text_color(*self.HEADER_TEXT)
         self.set_x(180)
-        self.cell(100, 6, self.periodo_texto, 0, 2, 'R')
+        self.cell(100, 6, _safe(self.periodo_texto), 0, 2, 'R')
         self.set_font('Helvetica', '', 8)
         self.set_text_color(148, 163, 184)
         self.set_x(180)
-        self.cell(100, 5, f'Gerado em: {datetime.now().strftime("%d/%m/%Y %H:%M")}', 0, 0, 'R')
-        self.ln(12)
+        self.cell(100, 5, f'Gerado em: {formatar_local(agora_utc())}', 0, 0, 'R')
+        self.set_y(39)
 
     def footer(self):
         self.set_y(-14)
@@ -190,11 +191,11 @@ def gerar_relatorio_pdf(movimentacoes, periodo_texto='Histórico Completo'):
         for idx, mov in enumerate(movimentacoes):
             chave_nome = _safe(mov.chave.nome if mov.chave else 'Chave Excluida')
             usuario    = _safe(mov.usuario_nome or 'Desconhecido')
-            data_ret   = mov.data_retirada.strftime('%d/%m/%Y') if mov.data_retirada else '-'
-            hora_ret   = mov.data_retirada.strftime('%H:%M')    if mov.data_retirada else '-'
+            data_ret   = formatar_local(mov.data_retirada, '%d/%m/%Y') if mov.data_retirada else '-'
+            hora_ret   = formatar_local(mov.data_retirada, '%H:%M') if mov.data_retirada else '-'
             if mov.data_devolucao:
-                data_dev = mov.data_devolucao.strftime('%d/%m/%Y')
-                hora_dev = mov.data_devolucao.strftime('%H:%M')
+                data_dev = formatar_local(mov.data_devolucao, '%d/%m/%Y')
+                hora_dev = formatar_local(mov.data_devolucao, '%H:%M')
                 tot_min  = int((mov.data_devolucao - mov.data_retirada).total_seconds() // 60)
                 if tot_min < 60:
                     dur = f'{tot_min}min'
@@ -205,7 +206,8 @@ def gerar_relatorio_pdf(movimentacoes, periodo_texto='Histórico Completo'):
                 status = 'CONCLUIDO'
             else:
                 data_dev = hora_dev = '-'
-                dur, status = 'Em aberto', 'EM ABERTO'
+                dur = 'Em aberto'
+                status = 'EM ABERTO (ATRASADA)' if mov.atrasada else 'EM ABERTO'
 
             pdf.table_row(
                 [chave_nome, usuario, data_ret, hora_ret,
@@ -224,5 +226,5 @@ def gerar_relatorio_pdf(movimentacoes, periodo_texto='Histórico Completo'):
         pdf.cell(col_widths[7], 8, f'{concluidos} OK / {em_aberto} ABERTO', 1, 1, 'C', fill=True)
 
     pdf_bytes = bytes(pdf.output())
-    filename  = f'relatorio_claviculario_{datetime.now().strftime("%Y%m%d_%H%M")}.pdf'
+    filename  = f'relatorio_claviculario_{formatar_local(agora_utc(), "%Y%m%d_%H%M")}.pdf'
     return pdf_bytes, filename

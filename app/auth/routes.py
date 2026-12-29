@@ -1,6 +1,4 @@
-import re
 import secrets
-from datetime import datetime
 
 from flask import current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
@@ -8,17 +6,14 @@ from flask_login import current_user, login_required, login_user, logout_user
 from app.auth import bp
 from app.extensions import db, limiter
 from app.models import SessaoAtiva, Usuario
+from app.utils.seguranca import active_required, destino_seguro, validar_email, validar_nome, validar_senha
+from app.utils.tempo import agora_utc
 
 # ─── Helpers ───────────────────────────────────────────────────────────────
 
-EMAIL_RE = re.compile(r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$')
-# mín 8, máx 128 chars, letra + número (o teto evita hash de senhas
-# absurdamente grandes, que custaria CPU sem necessidade)
-SENHA_RE = re.compile(r'^(?=.*[A-Za-z])(?=.*\d).{8,128}$')
 
-
-def _get_ip():
-    return request.headers.get('X-Forwarded-For', request.remote_addr or '').split(',')[0].strip()
+def _chave_limite_login():
+    return f"{request.remote_addr}:{request.form.get('email', '').strip().lower()[:100]}"
 
 
 def _get_dispositivo():
@@ -36,24 +31,22 @@ def _criar_sessao(usuario):
     sessao = SessaoAtiva(
         usuario_id=usuario.id,
         token_sessao=token,
-        ip_address=_get_ip(),
+        ip_address=request.remote_addr,
         dispositivo=_get_dispositivo(),
-        criado_em=datetime.utcnow(),
-        ultimo_acesso=datetime.utcnow()
+        criado_em=agora_utc(),
+        ultimo_acesso=agora_utc()
     )
     db.session.add(sessao)
 
     # Limpar sessões expiradas do usuário
     _limpar_sessoes_expiradas(usuario.id)
 
-    # Limitar número máximo de sessões
-    max_sessoes = current_app.config.get('MAX_SESSOES_POR_USUARIO', 10)
-    sessoes_ativas = SessaoAtiva.query.filter_by(usuario_id=usuario.id)\
-        .order_by(SessaoAtiva.ultimo_acesso.asc()).all()
-
-    if len(sessoes_ativas) >= max_sessoes:
-        # Remove a mais antiga
-        db.session.delete(sessoes_ativas[0])
+    # Limitar número máximo de sessões, removendo as mais antigas
+    max_sessoes = current_app.config['MAX_SESSOES_POR_USUARIO']
+    sessoes = SessaoAtiva.query.filter_by(usuario_id=usuario.id)\
+        .order_by(SessaoAtiva.ultimo_acesso.desc(), SessaoAtiva.id.desc()).all()
+    for antiga in sessoes[max_sessoes:]:
+        db.session.delete(antiga)
 
     db.session.commit()
     session['auth_token'] = token
@@ -62,17 +55,19 @@ def _criar_sessao(usuario):
 
 
 def _limpar_sessoes_expiradas(usuario_id):
-    from datetime import datetime
     SessaoAtiva.query.filter(
         SessaoAtiva.usuario_id == usuario_id,
-        SessaoAtiva.expira_em < datetime.utcnow()
+        SessaoAtiva.expira_em < agora_utc()
     ).delete()
 
 
 # ─── Rotas ────────────────────────────────────────────────────────────────
 
 @bp.route('/login', methods=['GET', 'POST'])
-@limiter.limit('10 per minute')
+# Por IP + e-mail: um local inteiro costuma sair pela mesma rede (NAT), então um
+# teto baixo só por IP bloquearia colegas de quem errou a senha.
+@limiter.limit('10 per minute', key_func=_chave_limite_login, methods=['POST'])
+@limiter.limit('60 per minute', methods=['POST'])
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('chaves.index'))
@@ -92,15 +87,14 @@ def login():
             return render_template('auth/login.html')
 
         # Login bem-sucedido — mesmo sem aprovação (redireciona para aguardando)
-        login_user(user, remember=True)
+        login_user(user)
         _criar_sessao(user)
 
         if not user.aprovado:
             return redirect(url_for('auth.aguardando_aprovacao'))
 
         flash(f'Bem-vindo de volta, {user.nome.split()[0]}! 👋', 'success')
-        next_page = request.args.get('next')
-        return redirect(next_page or url_for('chaves.index'))
+        return redirect(destino_seguro(request.args.get('next')) or url_for('chaves.index'))
 
     return render_template('auth/login.html')
 
@@ -122,7 +116,7 @@ def logout():
 
 
 @bp.route('/registrar', methods=['GET', 'POST'])
-@limiter.limit('5 per hour')
+@limiter.limit('30 per hour', methods=['POST'])
 def registrar():
     if current_user.is_authenticated:
         return redirect(url_for('chaves.index'))
@@ -133,18 +127,10 @@ def registrar():
         senha = request.form.get('senha', '')
         conf  = request.form.get('confirmar_senha', '')
 
-        erros = []
+        erros = [e for e in (validar_nome(nome), validar_email(email), validar_senha(senha)) if e]
 
-        if not nome or len(nome) < 3:
-            erros.append('Nome deve ter pelo menos 3 caracteres.')
-
-        if not EMAIL_RE.match(email):
-            erros.append('Formato de e-mail inválido.')
-        elif Usuario.query.filter_by(email=email).first():
+        if Usuario.query.filter_by(email=email).first():
             erros.append('Este e-mail já está cadastrado.')
-
-        if not SENHA_RE.match(senha):
-            erros.append('Senha deve ter mínimo 8 caracteres com letras e números.')
 
         if senha != conf:
             erros.append('As senhas não coincidem.')
@@ -181,10 +167,8 @@ def aguardando_aprovacao():
 
 @bp.route('/minhas-sessoes')
 @login_required
+@active_required
 def minhas_sessoes():
-    if not current_user.aprovado:
-        return redirect(url_for('auth.aguardando_aprovacao'))
-
     token_atual = session.get('auth_token')
     sessoes = SessaoAtiva.query.filter_by(usuario_id=current_user.id)\
         .order_by(SessaoAtiva.ultimo_acesso.desc()).all()
@@ -228,3 +212,33 @@ def revogar_todas_outras():
     db.session.commit()
     flash('Todos os outros dispositivos foram desconectados.', 'success')
     return redirect(url_for('auth.minhas_sessoes'))
+
+
+@bp.route('/alterar-senha', methods=['GET', 'POST'])
+@login_required
+@limiter.limit('10 per minute', methods=['POST'])
+def alterar_senha():
+    if request.method == 'POST':
+        nova = request.form.get('nova_senha', '')
+        erro = None
+        if not current_user.check_password(request.form.get('senha_atual', '')):
+            erro = 'Senha atual incorreta.'
+        elif nova != request.form.get('confirmar_senha', ''):
+            erro = 'As senhas não coincidem.'
+        elif current_user.check_password(nova):
+            erro = 'A nova senha deve ser diferente da atual.'
+        erro = erro or validar_senha(nova)
+
+        if erro:
+            flash(erro, 'danger')
+        else:
+            current_user.set_password(nova)
+            current_user.trocar_senha = False
+            SessaoAtiva.query.filter(
+                SessaoAtiva.usuario_id == current_user.id,
+                SessaoAtiva.token_sessao != session.get('auth_token')
+            ).delete()
+            db.session.commit()
+            flash('Senha alterada. Os outros dispositivos foram desconectados.', 'success')
+            return redirect(url_for('chaves.index'))
+    return render_template('auth/alterar_senha.html')
