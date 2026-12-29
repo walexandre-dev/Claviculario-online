@@ -38,7 +38,7 @@
 /* KEYS GRID */
 .keys-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; }
 @media (max-width: 576px) { .keys-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; } }
-.key-card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 22px 18px 18px; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; overflow: hidden; transition: var(--transition); box-shadow: var(--shadow-sm); }
+.key-card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 48px 18px 18px; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; overflow: hidden; transition: var(--transition); box-shadow: var(--shadow-sm); }
 .key-card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 3px; transition: var(--transition); transform: scaleX(0); transform-origin: center; }
 .key-card.available::after { background: var(--accent-success); }
 .key-card.in-use::after { background: var(--accent-danger); }
@@ -49,8 +49,8 @@
 .key-status-badge.available { background: rgba(var(--accent-success-rgb), 0.12); color: var(--accent-success); }
 .key-status-badge.in-use { background: rgba(var(--accent-danger-rgb), 0.12); color: var(--accent-danger); }
 .key-status-badge.pending { background: rgba(var(--accent-warning-rgb), 0.12); color: var(--accent-warning); }
-.key-delete-btn { position: absolute; top: 12px; left: 12px; width: 28px; height: 28px; border-radius: var(--radius-sm); background: transparent; border: 1px solid transparent; color: var(--text-muted); cursor: pointer; transition: var(--transition); display: flex; align-items: center; justify-content: center; font-size: 0.75rem; opacity: 0; }
-.key-card:hover .key-delete-btn { opacity: 1; }
+.key-admin-actions { position: absolute; top: 10px; left: 10px; display: flex; gap: 2px; z-index: 1; }
+.key-delete-btn { width: 28px; height: 28px; text-decoration: none; border-radius: var(--radius-sm); background: transparent; border: 1px solid transparent; color: var(--text-muted); cursor: pointer; transition: var(--transition); display: flex; align-items: center; justify-content: center; font-size: 0.75rem; }
 .key-delete-btn:hover { background: rgba(var(--accent-danger-rgb), 0.12); border-color: rgba(var(--accent-danger-rgb), 0.3); color: var(--accent-danger); }
 .key-icon-wrap { width: 60px; height: 60px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; font-size: 1.4rem; margin: 6px 0 14px; transition: var(--transition); }
 .key-card:hover .key-icon-wrap { transform: scale(1.08) rotate(-5deg); }
@@ -59,7 +59,16 @@
 .key-icon-wrap.pending { background: rgba(var(--accent-warning-rgb), 0.1); color: var(--accent-warning); }
 .key-name { font-size: 0.92rem; font-weight: 700; color: var(--text-primary); margin-bottom: 6px; }
 .key-user-label { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 2px; }
-.key-user-name { font-size: 0.82rem; font-weight: 600; color: var(--accent-danger); }
+.key-user-name { font-size: 0.82rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.key-local { font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 6px; }
+.key-prazo { font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; }
+.key-prazo.atrasada { color: var(--accent-danger); font-weight: 700; }
+.key-card.atrasada { border-color: var(--accent-danger); }
+.key-actions { width: 100%; margin-top: auto; }
+.key-prazo-select { width: 100%; margin-top: 12px; padding: 7px 10px; font-size: 0.8rem; background: var(--bg-input); color: var(--text-input); border: 1.5px solid var(--border-input); border-radius: var(--radius-sm); }
+.filtros { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.filtro { padding: 6px 14px; border-radius: var(--radius-pill); border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-secondary); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.filtro[aria-pressed="true"] { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
 .key-action-btn { width: 100%; margin-top: 14px; padding: 9px; border-radius: var(--radius-sm); font-size: 0.82rem; font-weight: 700; border: none; cursor: pointer; transition: var(--transition); display: flex; align-items: center; justify-content: center; gap: 6px; }
 .btn-retirar { background: rgba(var(--accent-success-rgb), 0.1); color: var(--accent-success); border: 1.5px solid rgba(var(--accent-success-rgb), 0.25); }
 .btn-retirar:hover { background: var(--accent-success); color: #fff; border-color: var(--accent-success); box-shadow: var(--shadow-glow-green); }
@@ -95,7 +104,7 @@
             <p>Gerencie todas as chaves e movimentações em um só lugar</p>
         </div>
         <div class="search-wrap">
-            <input type="text" class="search-input" id="searchInput" placeholder="Buscar chave…">
+            <input type="text" class="search-input" id="searchInput" placeholder="Buscar chave, local ou pessoa…" aria-label="Buscar chave, local ou pessoa">
             <i class="fas fa-search"></i>
         </div>
     </div>
@@ -106,6 +115,7 @@
 {% set disponivel = chaves|selectattr('status', 'equalto', 'Disponivel')|list|length %}
 {% set em_uso = chaves|selectattr('status', 'equalto', 'Em Uso')|list|length %}
 {% set pendente = chaves|selectattr('status', 'equalto', 'Pendente')|list|length %}
+{% set atrasadas = abertas.values()|selectattr('atrasada')|list|length %}
 
 <div class="row g-3 mb-4">
     <div class="col-6 col-xl-3" data-aos="fade-up" data-aos-delay="0">
@@ -131,7 +141,7 @@
             <div class="stat-icon red"><i class="fas fa-user-clock"></i></div>
             <div>
                 <div class="stat-value count-up" data-target="{{ em_uso }}">{{ em_uso }}</div>
-                <div class="stat-label">Em Uso</div>
+                <div class="stat-label">Em Uso{% if atrasadas %} · <strong style="color:var(--accent-danger);">{{ atrasadas }} atrasada{{ 's' if atrasadas != 1 }}</strong>{% endif %}</div>
             </div>
         </div>
     </div>
@@ -160,19 +170,36 @@
 
 <!-- TAB: CHAVES -->
 <div class="tab-pane-custom {{ 'active' if tab_ativa == 'chaves' else '' }}" id="pane-chaves">
+    <div class="filtros" role="group" aria-label="Filtrar chaves">
+        {% for valor, rotulo in [('todas', 'Todas'), ('disponivel', 'Disponíveis'), ('uso', 'Em uso'), ('pendente', 'Pendentes'), ('atrasada', 'Atrasadas'), ('minha', 'Comigo')] %}
+        <button type="button" class="filtro" data-filtro="{{ valor }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ rotulo }}</button>
+        {% endfor %}
+    </div>
     <div class="keys-grid" id="keysGrid">
         {% for chave in chaves %}
         {% set sc = 'available' if chave.status == 'Disponivel' else ('in-use' if chave.status == 'Em Uso' else 'pending') %}
-        <div class="key-card {{ sc }} key-card-container" data-aos="fade-up" data-aos-delay="{{ loop.index0 * 40 }}">
+        {% set mov = abertas.get(chave.id) %}
+        {% set minha = mov and mov.usuario_id == current_user.id %}
+        {% set atrasada = mov and mov.atrasada %}
+        <div class="key-card {{ sc }} {{ 'atrasada' if atrasada }} key-card-container"
+             data-tags="{{ {'available': 'disponivel', 'in-use': 'uso', 'pending': 'pendente'}[sc] }}{{ ' atrasada' if atrasada }}{{ ' minha' if minha }}"
+             data-busca="{{ chave.nome }} {{ chave.localizacao or '' }} {{ mov.usuario_nome if mov else '' }}">
 
-            {% if current_user.is_admin and chave.status == 'Disponivel' %}
-            <form action="{{ url_for('chaves.excluir_chave', chave_id=chave.id) }}" method="POST"
-                  onsubmit="return confirm('Excluir a chave \'{{ chave.nome }}\' permanentemente?');">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="key-delete-btn" title="Excluir chave">
-                    <i class="fas fa-trash"></i>
-                </button>
-            </form>
+            {% if current_user.is_admin %}
+            <div class="key-admin-actions">
+                <a href="{{ url_for('chaves.editar_chave', chave_id=chave.id) }}" class="key-delete-btn" title="Editar chave" aria-label="Editar {{ chave.nome }}">
+                    <i class="fas fa-pen"></i>
+                </a>
+                {% if chave.status == 'Disponivel' %}
+                <form action="{{ url_for('chaves.excluir_chave', chave_id=chave.id) }}" method="POST"
+                      data-confirm="Excluir a chave &quot;{{ chave.nome }}&quot;? O histórico será mantido.">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="key-delete-btn" title="Excluir chave" aria-label="Excluir {{ chave.nome }}">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </form>
+                {% endif %}
+            </div>
             {% endif %}
 
             <div class="key-status-badge {{ sc }}">
@@ -187,51 +214,68 @@
 
             <div class="key-icon-wrap {{ sc }}"><i class="fas fa-key"></i></div>
             <div class="key-name key-name-text">{{ chave.nome }}</div>
-
-            {% if chave.status == 'Em Uso' %}
-                <div class="key-user-label">Retirado por</div>
-                <div class="key-user-name">{{ mov_ativas.get(chave.id, '—') }}</div>
-            {% elif chave.status == 'Pendente' %}
-                <div class="key-user-label" style="color: var(--accent-warning);">Aguardando admin</div>
-            {% else %}
-                <div class="key-user-label" style="color: var(--accent-success);">Livre para retirar</div>
-            {% endif %}
+            {% if chave.localizacao %}<div class="key-local">{{ chave.localizacao }}</div>{% endif %}
 
             {% if chave.status == 'Disponivel' %}
-                <form action="{{ url_for('chaves.retirar', chave_id=chave.id) }}" method="POST" style="width:100%;">
+                <div class="key-user-label" style="color: var(--accent-success);">Livre para retirar</div>
+            {% else %}
+                <div class="key-user-label">{{ 'Devolução informada por' if chave.status == 'Pendente' else 'Retirada por' }}</div>
+                <div class="key-user-name">{{ 'Você' if minha else (mov.usuario_nome if mov else '—') }}</div>
+                {% if mov and mov.prazo_devolucao %}
+                <div class="key-prazo {{ 'atrasada' if atrasada }}">{{ 'Atrasada desde' if atrasada else 'Devolver até' }} {{ mov.prazo_devolucao|local('%d/%m %H:%M') }}</div>
+                {% endif %}
+            {% endif %}
+
+            <div class="key-actions">
+            {% if chave.status == 'Disponivel' %}
+                <form action="{{ url_for('chaves.retirar', chave_id=chave.id) }}" method="POST">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="key-action-btn btn-retirar">
+                    <select name="horas" class="key-prazo-select" aria-label="Prazo de devolução de {{ chave.nome }}">
+                        {% if prazo_padrao not in prazos %}<option value="{{ prazo_padrao }}" selected>Prazo: {{ prazo_padrao }} horas</option>{% endif %}
+                        {% for horas, rotulo in prazos.items() %}
+                        <option value="{{ horas }}" {{ 'selected' if horas == prazo_padrao }}>Prazo: {{ rotulo }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="key-action-btn btn-retirar" style="margin-top:8px;">
                         <i class="fas fa-hand-holding"></i> Retirar
                     </button>
                 </form>
             {% elif chave.status == 'Em Uso' %}
-                <form action="{{ url_for('chaves.devolver', chave_id=chave.id) }}" method="POST" style="width:100%;">
+                {% if current_user.is_admin or minha %}
+                <form action="{{ url_for('chaves.devolver', chave_id=chave.id) }}" method="POST">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="key-action-btn btn-devolver">
-                        <i class="fas fa-undo-alt"></i> Devolver
+                        <i class="fas fa-undo-alt"></i> {{ 'Registrar devolução' if current_user.is_admin else 'Devolver' }}
                     </button>
                 </form>
-            {% elif chave.status == 'Pendente' %}
-                {% if current_user.is_admin %}
-                    <form action="{{ url_for('chaves.confirmar', chave_id=chave.id) }}" method="POST" style="width:100%;">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="key-action-btn btn-confirmar">
-                            <i class="fas fa-check-double"></i> Confirmar
-                        </button>
-                    </form>
-                {% else %}
-                    <button class="key-action-btn btn-aguardando" disabled>
-                        <i class="fas fa-hourglass-half"></i> Aguardando
-                    </button>
                 {% endif %}
+            {% elif current_user.is_admin %}
+                <form action="{{ url_for('chaves.confirmar', chave_id=chave.id) }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="key-action-btn btn-confirmar">
+                        <i class="fas fa-check-double"></i> Confirmar
+                    </button>
+                </form>
+                <form action="{{ url_for('chaves.recusar', chave_id=chave.id) }}" method="POST"
+                      data-confirm="A chave &quot;{{ chave.nome }}&quot; não voltou? Ela continuará em uso.">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="key-action-btn btn-devolver" style="margin-top:8px;">
+                        <i class="fas fa-times"></i> Não recebida
+                    </button>
+                </form>
+            {% else %}
+                <button class="key-action-btn btn-aguardando" disabled>
+                    <i class="fas fa-hourglass-half"></i> Aguardando
+                </button>
             {% endif %}
+            </div>
         </div>
         {% endfor %}
     </div>
 
     <div id="noResults" class="empty-state d-none">
         <i class="fas fa-search"></i>
-        <p>Nenhuma chave encontrada para "<span id="searchQuery"></span>"</p>
+        <p>Nenhuma chave encontrada com esses filtros.</p>
     </div>
 
     {% if not chaves %}
@@ -310,13 +354,13 @@
                             </div>
                         </td>
                         <td style="font-size:0.85rem;color:var(--text-secondary);">
-                            {{ mov.data_retirada.strftime('%d/%m/%Y') }}<br>
-                            <small style="color:var(--text-muted);">{{ mov.data_retirada.strftime('%H:%M') }}</small>
+                            {{ mov.data_retirada|local('%d/%m/%Y') }}<br>
+                            <small style="color:var(--text-muted);">{{ mov.data_retirada|local('%H:%M') }}</small>
                         </td>
                         <td style="font-size:0.85rem;color:var(--text-secondary);">
                             {% if mov.data_devolucao %}
-                                {{ mov.data_devolucao.strftime('%d/%m/%Y') }}<br>
-                                <small style="color:var(--text-muted);">{{ mov.data_devolucao.strftime('%H:%M') }}</small>
+                                {{ mov.data_devolucao|local('%d/%m/%Y') }}<br>
+                                <small style="color:var(--text-muted);">{{ mov.data_devolucao|local('%H:%M') }}</small>
                             {% else %}
                                 <span style="color:var(--text-muted);">—</span>
                             {% endif %}
@@ -324,6 +368,9 @@
                         <td>
                             {% if mov.data_devolucao %}
                                 <span class="badge-modern badge-secondary"><i class="fas fa-check-circle"></i> Concluído</span>
+                                {% if mov.recebido_por %}<br><small style="color:var(--text-secondary);">Recebida por {{ mov.recebido_por }}</small>{% endif %}
+                            {% elif mov.atrasada %}
+                                <span class="badge-modern badge-danger"><i class="fas fa-exclamation-circle"></i> Atrasada</span>
                             {% else %}
                                 <span class="badge-modern badge-info"><i class="fas fa-circle-notch fa-spin"></i> Em Aberto</span>
                             {% endif %}
@@ -358,25 +405,30 @@
 
     const searchInput = document.getElementById('searchInput');
     const noResults   = document.getElementById('noResults');
-    const searchQuery = document.getElementById('searchQuery');
+    const cards       = [...document.querySelectorAll('.key-card-container')];
+    const filtros     = [...document.querySelectorAll('.filtro')];
+    let filtroAtivo   = 'todas';
 
-    if (searchInput) {
-        searchInput.addEventListener('input', function() {
-            const filter = this.value.toLowerCase().trim();
-            const cards  = document.querySelectorAll('.key-card-container');
-            let visible  = 0;
-            cards.forEach(card => {
-                const name = card.querySelector('.key-name-text')?.textContent?.toLowerCase() || '';
-                const show = !filter || name.includes(filter);
-                card.style.display = show ? '' : 'none';
-                if (show) visible++;
-            });
-            if (noResults) {
-                noResults.classList.toggle('d-none', visible > 0 || !filter);
-                if (searchQuery) searchQuery.textContent = this.value;
-            }
+    // Sem acentos: "auditorio" encontra "Auditório".
+    const normalizar = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+    function aplicarFiltros() {
+        const termo = normalizar(searchInput.value);
+        let visiveis = 0;
+        cards.forEach(card => {
+            const show = (filtroAtivo === 'todas' || card.dataset.tags.split(' ').includes(filtroAtivo))
+                && normalizar(card.dataset.busca).includes(termo);
+            card.style.display = show ? '' : 'none';
+            if (show) visiveis++;
         });
+        noResults.classList.toggle('d-none', visiveis > 0 || cards.length === 0);
     }
+    searchInput.addEventListener('input', () => { switchTab('chaves'); aplicarFiltros(); });
+    filtros.forEach(botao => botao.addEventListener('click', () => {
+        filtroAtivo = botao.dataset.filtro;
+        filtros.forEach(b => b.setAttribute('aria-pressed', b === botao));
+        aplicarFiltros();
+    }));
 
     // Counter animation
     function animateCounter(el) {

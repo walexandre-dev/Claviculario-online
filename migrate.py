@@ -1,81 +1,78 @@
 #!/usr/bin/env python3
-"""
-Script de migração para quem já tem um banco.db do sistema MVP.
-Lê o banco antigo (banco.db) e escreve os dados no novo banco (banco_v3.db).
-Execute: python migrate.py
+"""Importa o banco do MVP (instance/banco.db) para o banco atual, que deve estar vazio.
+
+Uso: flask db upgrade && python migrate.py
 """
 import os
 import sqlite3
+import sys
+from collections import Counter
+from datetime import datetime
+
+from app import create_app
+from app.extensions import db
+from app.models import Chave, Movimentacao, Usuario
+from app.utils.tempo import local_para_utc
 
 OLD_DB = 'instance/banco.db'
-NEW_DB = 'instance/banco_v3.db'
 
 
-def migrate():
-    if not os.path.exists(OLD_DB):
-        print(f"[!] Banco antigo não encontrado em {OLD_DB}. Nada a migrar.")
-        return
+def _data(valor):
+    # O MVP gravava horário local; o banco atual usa UTC.
+    return local_para_utc(datetime.fromisoformat(valor)) if valor else None
 
-    from werkzeug.security import generate_password_hash
 
-    from app.models import Chave, Movimentacao, Usuario, db
-    from run import app
+def importar(caminho=OLD_DB):
+    if Usuario.query.first() or Chave.query.first():
+        raise RuntimeError('O banco de destino não está vazio; nada foi importado.')
 
-    with app.app_context():
-        db.create_all()
+    antigo = sqlite3.connect(f'file:{caminho}?mode=ro', uri=True)
+    antigo.row_factory = sqlite3.Row
+    try:
+        usuarios = []
+        for linha in antigo.execute('SELECT * FROM usuario'):
+            usuario = Usuario(
+                nome=linha['nome'], email=linha['email'].strip().lower(),
+                tipo=linha['tipo'] or 'Comum', aprovado=True, trocar_senha=True,
+            )
+            # O MVP guardava senhas em texto puro: elas servem só para o primeiro acesso.
+            usuario.set_password(linha['senha'])
+            usuarios.append(usuario)
 
-        old = sqlite3.connect(OLD_DB)
-        old.row_factory = sqlite3.Row
+        chaves = {
+            linha['id']: Chave(nome=linha['nome'], status=linha['status'])
+            for linha in antigo.execute('SELECT * FROM chave')
+        }
+        db.session.add_all([*usuarios, *chaves.values()])
+        db.session.flush()
 
-        # Migrar usuários
-        usuarios_migrados = 0
-        for row in old.execute("SELECT * FROM usuario"):
-            if not Usuario.query.filter_by(email=row['email']).first():
-                u = Usuario(
-                    id=row['id'],
-                    nome=row['nome'],
-                    email=row['email'],
-                    # Gerar hash seguro com senha padrão (usuário deve redefinir)
-                    senha_hash=generate_password_hash(row['senha'] if 'senha' in row.keys() else 'Temp@1234'),
-                    tipo=row['tipo'] or 'Comum',
-                    aprovado=True  # usuários existentes são aprovados
-                )
-                db.session.add(u)
-                usuarios_migrados += 1
-
-        # Migrar chaves
-        chaves_migradas = 0
-        for row in old.execute("SELECT * FROM chave"):
-            if not Chave.query.filter_by(id=row['id']).first():
-                c = Chave(id=row['id'], nome=row['nome'], status=row['status'])
-                db.session.add(c)
-                chaves_migradas += 1
-
-        # Migrar movimentações
-        movs_migradas = 0
-        for row in old.execute("SELECT * FROM movimentacao"):
-            if not Movimentacao.query.filter_by(id=row['id']).first():
-                m = Movimentacao(
-                    id=row['id'],
-                    chave_id=row['chave_id'],
-                    usuario_nome=row['usuario_nome'],
-                    data_retirada=row['data_retirada'],
-                    data_devolucao=row['data_devolucao'],
-                )
-                db.session.add(m)
-                movs_migradas += 1
-
+        # O MVP só guardava o nome; homônimos ficam sem vínculo.
+        repetidos = Counter(u.nome for u in usuarios)
+        por_nome = {u.nome: u.id for u in usuarios if repetidos[u.nome] == 1}
+        movimentacoes = [
+            Movimentacao(
+                chave_id=chaves[linha['chave_id']].id if linha['chave_id'] in chaves else None,
+                usuario_id=por_nome.get(linha['usuario_nome']),
+                usuario_nome=linha['usuario_nome'],
+                data_retirada=_data(linha['data_retirada']),
+                data_devolucao=_data(linha['data_devolucao']),
+            )
+            for linha in antigo.execute('SELECT * FROM movimentacao ORDER BY id')
+        ]
+        db.session.add_all(movimentacoes)
         db.session.commit()
-        old.close()
-
-        print("[✅] Migração concluída!")
-        print(f"     Usuários: {usuarios_migrados}")
-        print(f"     Chaves:   {chaves_migradas}")
-        print(f"     Movim.:   {movs_migradas}")
-        print()
-        print("[!] IMPORTANTE: Todos os usuários migrados receberam senha provisória.")
-        print("    Peça a cada um que redefina sua senha após o primeiro acesso.")
+    finally:
+        antigo.close()
+    return len(usuarios), len(chaves), len(movimentacoes)
 
 
 if __name__ == '__main__':
-    migrate()
+    if not os.path.exists(OLD_DB):
+        sys.exit(f'Banco antigo não encontrado em {OLD_DB}.')
+    with create_app().app_context():
+        try:
+            totais = importar()
+        except RuntimeError as erro:
+            sys.exit(str(erro))
+    print('Importados: {} usuários, {} chaves e {} movimentações.'.format(*totais))
+    print('Cada usuário entra com a senha antiga e define uma nova no primeiro acesso.')

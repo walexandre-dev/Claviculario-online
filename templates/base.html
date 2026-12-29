@@ -14,8 +14,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- AOS -->
     <link href="https://unpkg.com/aos@2.3.4/dist/aos.css" rel="stylesheet">
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <style>
         /* ======================================================
@@ -391,6 +389,9 @@
                 <a href="{{ url_for('auth.minhas_sessoes') }}" class="btn-nav btn-nav-outline" title="Meus Dispositivos">
                     <i class="fas fa-shield-alt"></i> Sessões
                 </a>
+                <a href="{{ url_for('auth.alterar_senha') }}" class="btn-nav btn-nav-outline" title="Alterar senha" aria-label="Alterar senha">
+                    <i class="fas fa-lock"></i>
+                </a>
 
                 <button class="theme-toggle" id="themeToggleBtn" title="Alternar tema">
                     <i class="fas fa-moon" id="themeIcon"></i>
@@ -459,6 +460,9 @@
                 {% endif %}
                 <a href="{{ url_for('auth.minhas_sessoes') }}" class="btn-nav btn-nav-outline w-100" style="justify-content:center;">
                     <i class="fas fa-shield-alt"></i> Minhas Sessões
+                </a>
+                <a href="{{ url_for('auth.alterar_senha') }}" class="btn-nav btn-nav-outline w-100" style="justify-content:center;">
+                    <i class="fas fa-lock"></i> Alterar Senha
                 </a>
             {% endif %}
             <a href="{{ url_for('auth.logout') }}" class="btn-nav btn-nav-danger w-100" style="justify-content:center;">
@@ -580,7 +584,11 @@
         });
     });
     document.querySelectorAll('form').forEach(form => {
-        form.addEventListener('submit', function() {
+        form.addEventListener('submit', function(e) {
+            if (this.dataset.confirm && !window.confirm(this.dataset.confirm)) {
+                e.preventDefault();
+                return;
+            }
             if (!this.checkValidity()) return;
             if (this.action?.includes('exportar')) return;
             if (this.classList.contains('ajax-form')) return;

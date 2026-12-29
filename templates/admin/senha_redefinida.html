@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Senha temporária – Claviculário{% endblock %}
+
+{% block content %}
+<div class="card-modern" style="max-width:520px;margin:24px auto;padding:28px;">
+    <h1 class="section-title">Senha temporária criada</h1>
+    <p class="text-sec">Entregue esta senha a <strong>{{ user.nome }}</strong> ({{ user.email }}). Ela não será exibida de novo.</p>
+    <div class="bg-tertiary" style="padding:16px;border-radius:8px;text-align:center;">
+        <code style="font-size:1.4rem;color:var(--text-primary);user-select:all;">{{ senha }}</code>
+    </div>
+    <p class="text-sec mt-3">Os dispositivos conectados foram desconectados. No próximo acesso, a pessoa define uma nova senha.</p>
+    <a href="{{ url_for('admin.usuarios') }}" class="btn-modern btn-modern-primary w-100">Voltar aos usuários</a>
+</div>
+{% endblock %}

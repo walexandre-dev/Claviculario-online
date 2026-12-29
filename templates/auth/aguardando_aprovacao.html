@@ -42,7 +42,7 @@ body { background: var(--bg-primary); }
                 <div class="step-num done"><i class="fas fa-check"></i></div>
                 <div class="step-info">
                     <h6>Cadastro Realizado</h6>
-                    <p>Sua conta foi criada com sucesso em {{ current_user.criado_em.strftime('%d/%m/%Y às %H:%M') }}.</p>
+                    <p>Sua conta foi criada com sucesso em {{ current_user.criado_em|local('%d/%m/%Y às %H:%M') }}.</p>
                 </div>
             </div>
             <div class="info-step">

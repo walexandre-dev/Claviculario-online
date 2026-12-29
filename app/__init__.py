@@ -1,7 +1,14 @@
-from flask import Flask, session
+from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask_login import current_user, logout_user
+from flask_wtf.csrf import CSRFError
+from werkzeug.middleware.proxy_fix import ProxyFix
 
-from app.extensions import csrf, db, limiter, login_manager
+from app.extensions import csrf, db, limiter, login_manager, migrate
+from app.utils.tempo import agora_utc, formatar_local
 from config import Config
+
+ENDPOINTS_SEM_SESSAO = {'auth.login', 'auth.registrar', 'static', 'healthz'}
+ENDPOINTS_COM_SENHA_TEMPORARIA = {'auth.alterar_senha', 'auth.logout'}
 
 
 def create_app(config_class=Config):
@@ -16,105 +23,100 @@ def create_app(config_class=Config):
             'padrão.)'
         )
 
-    # Inicializar extensões
+    proxies = app.config['TRUSTED_PROXIES']
+    if proxies:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
+
     db.init_app(app)
+    migrate.init_app(app, db)
     login_manager.init_app(app)
     csrf.init_app(app)
     limiter.init_app(app)
 
-    # Registrar blueprints
-    from app.auth import bp as auth_bp
-    app.register_blueprint(auth_bp, url_prefix='/auth')
-
     from app.admin import bp as admin_bp
-    app.register_blueprint(admin_bp, url_prefix='/admin')
-
+    from app.auth import bp as auth_bp
     from app.chaves import bp as chaves_bp
+    app.register_blueprint(auth_bp, url_prefix='/auth')
+    app.register_blueprint(admin_bp, url_prefix='/admin')
     app.register_blueprint(chaves_bp)
 
-    # User loader
-    from app.models import Usuario
+    from app.cli import registrar_comandos
+    registrar_comandos(app)
+
+    app.add_template_filter(formatar_local, 'local')
+
+    _registrar_sessao(app)
+    _registrar_erros(app)
+
+    @app.route('/')
+    def root():
+        return redirect(url_for('chaves.index'))
+
+    @app.route('/healthz')
+    @limiter.exempt
+    def healthz():
+        db.session.execute(db.text('SELECT 1'))
+        return {'status': 'ok'}
+
+    @app.after_request
+    def cabecalhos_seguranca(resposta):
+        resposta.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        resposta.headers.setdefault('X-Frame-Options', 'DENY')
+        resposta.headers.setdefault('Referrer-Policy', 'same-origin')
+        return resposta
+
+    return app
+
+
+def _registrar_sessao(app):
+    from app.models import SessaoAtiva, Usuario
 
     @login_manager.user_loader
     def load_user(user_id):
         return db.session.get(Usuario, int(user_id))
 
-    # Verificar token de sessão a cada request
-    from datetime import datetime
-
-    from flask_login import current_user, logout_user
-
-    from app.models import SessaoAtiva
-
     @app.before_request
-    def verificar_token_sessao():
-        from flask import request
-        # Ignorar rotas estáticas e públicas
-        public_endpoints = {'auth.login', 'auth.registrar', 'static'}
-        if request.endpoint in public_endpoints:
-            return
+    def verificar_sessao():
+        if request.endpoint in ENDPOINTS_SEM_SESSAO or not current_user.is_authenticated:
+            return None
 
-        if current_user.is_authenticated:
-            token = session.get('auth_token')
-            if not token:
-                logout_user()
-                return
+        sessao = SessaoAtiva.query.filter_by(
+            token_sessao=session.get('auth_token'), usuario_id=current_user.id
+        ).first()
+        if not sessao or sessao.is_expired:
+            logout_user()
+            session.pop('auth_token', None)
+            return None
 
-            sessao = SessaoAtiva.query.filter_by(token_sessao=token).first()
-            if not sessao or sessao.is_expired:
-                logout_user()
-                session.pop('auth_token', None)
-                return
+        # Granularidade de 60s para não gravar no banco a cada requisição.
+        agora = agora_utc()
+        if not sessao.ultimo_acesso or (agora - sessao.ultimo_acesso).total_seconds() > 60:
+            sessao.ultimo_acesso = agora
+            db.session.commit()
 
-            # Atualizar último acesso (a cada 60s para não sobrecarregar o DB)
-            if not sessao.ultimo_acesso or \
-               (datetime.utcnow() - sessao.ultimo_acesso).total_seconds() > 60:
-                sessao.ultimo_acesso = datetime.utcnow()
-                db.session.commit()
+        if current_user.trocar_senha and request.endpoint not in ENDPOINTS_COM_SENHA_TEMPORARIA:
+            flash('Defina uma nova senha para continuar.', 'warning')
+            return redirect(url_for('auth.alterar_senha'))
+        return None
 
-    # Rota raiz → redireciona para painel
-    @app.route('/')
-    def root():
-        from flask import redirect, url_for
-        return redirect(url_for('chaves.index'))
 
-    # Rota de setup inicial
-    @app.route('/setup')
-    def setup():
-        from werkzeug.security import generate_password_hash
-        db.create_all()
-        if not Usuario.query.filter_by(email='admin@escola.com').first():
-            admin = Usuario(
-                nome='Administrador',
-                email='admin@escola.com',
-                senha_hash=generate_password_hash('Admin@123'),
-                tipo='Admin',
-                aprovado=True
-            )
-            user = Usuario(
-                nome='João Silva',
-                email='joao@escola.com',
-                senha_hash=generate_password_hash('Joao@123'),
-                tipo='Comum',
-                aprovado=True
-            )
-            db.session.add_all([admin, user])
+def _registrar_erros(app):
+    def pagina(codigo, titulo, mensagem):
+        return render_template('erro.html', codigo=codigo, titulo=titulo, mensagem=mensagem), codigo
 
-        from app.models import Chave
-        if not Chave.query.first():
-            chaves = [
-                Chave(nome='Sala 101',   status='Disponivel'),
-                Chave(nome='Lab Info',   status='Disponivel'),
-                Chave(nome='Auditório',  status='Disponivel'),
-            ]
-            db.session.add_all(chaves)
+    @app.errorhandler(CSRFError)
+    def csrf_expirado(_erro):
+        return pagina(400, 'Formulário expirado', 'Volte, recarregue a página e tente de novo.')
 
-        db.session.commit()
-        return (
-            '<h2>✅ Banco criado com sucesso!</h2>'
-            '<p>Admin: admin@escola.com / Admin@123</p>'
-            '<p>Comum: joao@escola.com / Joao@123</p>'
-            '<p><a href="/">Ir para o sistema</a></p>'
-        )
+    @app.errorhandler(404)
+    def nao_encontrado(_erro):
+        return pagina(404, 'Página não encontrada', 'O endereço não existe ou o item foi removido.')
 
-    return app
+    @app.errorhandler(429)
+    def muitas_tentativas(_erro):
+        return pagina(429, 'Muitas tentativas', 'Aguarde alguns minutos antes de tentar novamente.')
+
+    @app.errorhandler(500)
+    def erro_interno(_erro):
+        db.session.rollback()
+        return pagina(500, 'Erro interno', 'Algo falhou do nosso lado. Tente novamente em instantes.')

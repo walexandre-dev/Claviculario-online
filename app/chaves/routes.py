@@ -1,222 +1,216 @@
-from datetime import datetime, timedelta
-from functools import wraps
+from datetime import date, timedelta
 
 from flask import current_app, flash, make_response, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
-from app.chaves import bp
+from app.chaves import bp, servico
 from app.extensions import db
 from app.models import Chave, Movimentacao
+from app.utils.pdf import gerar_relatorio_pdf
+from app.utils.seguranca import active_required, admin_required
+from app.utils.tempo import inicio_do_dia_utc
 
-# ─── Decorator: conta ativa ───────────────────────────────────────────────
-
-def active_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if not current_user.aprovado:
-            return redirect(url_for('auth.aguardando_aprovacao'))
-        return f(*args, **kwargs)
-    return decorated
+PRAZOS_HORAS = {2: '2 horas', 4: '4 horas', 8: '8 horas', 24: '1 dia', 72: '3 dias', 168: '7 dias'}
+HISTORICO_PADRAO = 50
 
 
-def fechar_movimentacao(chave_id):
-    mov = Movimentacao.query.filter_by(
-        chave_id=chave_id, data_devolucao=None
-    ).first()
-    if mov:
-        mov.data_devolucao = datetime.utcnow()
+def _chave_ativa_ou_404(chave_id):
+    return Chave.query.filter_by(id=chave_id, ativa=True).first_or_404()
 
 
-# ─── Dashboard ────────────────────────────────────────────────────────────
+def _periodo():
+    """Retorna (início, fim) do filtro ou None quando ausente ou inválido."""
+    try:
+        inicio = date.fromisoformat(request.args.get('data_inicio', ''))
+        fim = date.fromisoformat(request.args.get('data_fim', ''))
+        fim + timedelta(days=1)
+    except (ValueError, OverflowError):
+        return None
+    return (inicio, fim) if inicio <= fim else None
+
+
+def _consulta_historico(periodo):
+    consulta = Movimentacao.query.options(joinedload(Movimentacao.chave)).order_by(
+        Movimentacao.data_retirada.desc(), Movimentacao.id.desc()
+    )
+    if periodo:
+        inicio, fim = periodo
+        consulta = consulta.filter(
+            Movimentacao.data_retirada >= inicio_do_dia_utc(inicio),
+            Movimentacao.data_retirada < inicio_do_dia_utc(fim + timedelta(days=1)),
+        )
+    return consulta
+
 
 @bp.route('/painel')
 @login_required
 @active_required
 def index():
-    chaves = Chave.query.all()
-    movimentacoes_ativas = {
-        m.chave_id: m.usuario_nome
-        for m in Movimentacao.query.filter_by(data_devolucao=None).all()
-    }
+    periodo = _periodo()
+    filtrou = bool(request.args.get('data_inicio') or request.args.get('data_fim'))
+    if filtrou and not periodo:
+        flash('Período inválido: confira as datas de início e fim.', 'warning')
 
-    data_inicio_str = request.args.get('data_inicio')
-    data_fim_str    = request.args.get('data_fim')
-
-    query = Movimentacao.query.order_by(Movimentacao.data_retirada.desc())
-
-    tab_ativa = 'chaves'
-
-    if data_inicio_str and data_fim_str:
-        try:
-            data_inicio = datetime.strptime(data_inicio_str, '%Y-%m-%d')
-            data_fim    = datetime.strptime(data_fim_str, '%Y-%m-%d') + timedelta(days=1)
-            query = query.filter(
-                Movimentacao.data_retirada >= data_inicio,
-                Movimentacao.data_retirada < data_fim
-            )
-            historico = query.all()
-            tab_ativa = 'historico'
-        except ValueError:
-            historico = query.limit(50).all()
-    else:
-        historico = query.limit(50).all()
+    consulta = _consulta_historico(periodo)
+    abertas = Movimentacao.query.filter_by(data_devolucao=None).order_by(Movimentacao.id).all()
 
     return render_template(
         'chaves/index.html',
-        chaves=chaves,
-        historico=historico,
-        mov_ativas=movimentacoes_ativas,
-        usuario=current_user,
-        tab_ativa=tab_ativa
+        chaves=Chave.query.filter_by(ativa=True).order_by(func.lower(Chave.nome)).all(),
+        historico=consulta.all() if periodo else consulta.limit(HISTORICO_PADRAO).all(),
+        abertas={m.chave_id: m for m in abertas},
+        prazos=PRAZOS_HORAS,
+        prazo_padrao=current_app.config['PRAZO_PADRAO_HORAS'],
+        tab_ativa='historico' if filtrou else 'chaves',
     )
 
-
-# ─── Retirar ──────────────────────────────────────────────────────────────
 
 @bp.route('/retirar/<int:chave_id>', methods=['POST'])
 @login_required
 @active_required
 def retirar(chave_id):
-    chave = db.get_or_404(Chave, chave_id)
-    if chave.status == 'Disponivel':
-        chave.status = 'Em Uso'
-        db.session.add(Movimentacao(
-            chave_id=chave.id,
-            usuario_nome=current_user.nome
-        ))
-        db.session.commit()
-        flash(f'Chave "{chave.nome}" retirada com sucesso! 🗝️', 'success')
-    else:
-        flash('Esta chave não está disponível.', 'danger')
+    nome = _chave_ativa_ou_404(chave_id).nome
+    horas = request.form.get('horas', type=int, default=current_app.config['PRAZO_PADRAO_HORAS'])
+    if horas not in PRAZOS_HORAS and horas != current_app.config['PRAZO_PADRAO_HORAS']:
+        flash('Prazo de devolução inválido.', 'danger')
+        return redirect(url_for('chaves.index'))
+    try:
+        servico.retirar(chave_id, current_user, horas)
+        flash(f'Chave "{nome}" retirada com sucesso!', 'success')
+    except servico.TransicaoInvalida:
+        flash(f'A chave "{nome}" não está mais disponível.', 'danger')
     return redirect(url_for('chaves.index'))
 
-
-# ─── Devolver ─────────────────────────────────────────────────────────────
 
 @bp.route('/devolver/<int:chave_id>', methods=['POST'])
 @login_required
 @active_required
 def devolver(chave_id):
-    chave = db.get_or_404(Chave, chave_id)
-    if chave.status == 'Em Uso':
+    nome = _chave_ativa_ou_404(chave_id).nome
+    if not current_user.is_admin:
+        aberta = servico.movimentacao_aberta(chave_id)
+        if not aberta or aberta.usuario_id != current_user.id:
+            flash('Só quem retirou a chave ou um administrador pode devolvê-la.', 'danger')
+            return redirect(url_for('chaves.index'))
+    try:
         if current_user.is_admin:
-            chave.status = 'Disponivel'
-            fechar_movimentacao(chave.id)
-            flash(f'Devolução da chave "{chave.nome}" confirmada. ✅', 'success')
+            servico.receber(chave_id, current_user)
+            flash(f'Devolução da chave "{nome}" confirmada.', 'success')
         else:
-            chave.status = 'Pendente'
-            flash('Devolução registrada. Aguardando confirmação do Admin.', 'warning')
-        db.session.commit()
+            servico.solicitar_devolucao(chave_id)
+            flash('Devolução registrada. Aguardando confirmação do administrador.', 'warning')
+    except servico.TransicaoInvalida:
+        flash(f'A chave "{nome}" não está em uso.', 'warning')
     return redirect(url_for('chaves.index'))
 
-
-# ─── Confirmar devolução (Admin) ──────────────────────────────────────────
 
 @bp.route('/confirmar/<int:chave_id>', methods=['POST'])
 @login_required
-@active_required
+@admin_required
 def confirmar(chave_id):
-    if not current_user.is_admin:
-        flash('Acesso negado.', 'danger')
-        return redirect(url_for('chaves.index'))
-
-    chave = db.get_or_404(Chave, chave_id)
-    if chave.status == 'Pendente':
-        chave.status = 'Disponivel'
-        fechar_movimentacao(chave.id)
-        db.session.commit()
-        flash(f'Chave "{chave.nome}" confirmada como devolvida. ✅', 'success')
+    nome = _chave_ativa_ou_404(chave_id).nome
+    try:
+        servico.receber(chave_id, current_user)
+        flash(f'Chave "{nome}" confirmada como devolvida.', 'success')
+    except servico.TransicaoInvalida:
+        flash(f'A chave "{nome}" já foi devolvida.', 'warning')
     return redirect(url_for('chaves.index'))
 
 
-# ─── Cadastrar Chave ──────────────────────────────────────────────────────
+@bp.route('/recusar/<int:chave_id>', methods=['POST'])
+@login_required
+@admin_required
+def recusar(chave_id):
+    nome = _chave_ativa_ou_404(chave_id).nome
+    try:
+        servico.recusar_devolucao(chave_id)
+        flash(f'Devolução de "{nome}" recusada. A chave continua em uso.', 'warning')
+    except servico.TransicaoInvalida:
+        flash(f'Não há devolução pendente para "{nome}".', 'warning')
+    return redirect(url_for('chaves.index'))
+
+
+def _ler_formulario_chave(ignorar_id=None):
+    nome = request.form.get('nome', '').strip()
+    localizacao = request.form.get('localizacao', '').strip()
+    erro = None
+    if not nome:
+        erro = 'O nome da chave é obrigatório.'
+    elif len(nome) > Chave.NOME_MAX or len(localizacao) > Chave.LOCALIZACAO_MAX:
+        erro = f'Limites: {Chave.NOME_MAX} caracteres no nome e {Chave.LOCALIZACAO_MAX} na localização.'
+    else:
+        duplicada = Chave.query.filter(func.lower(Chave.nome) == nome.lower(), Chave.ativa.is_(True))
+        if ignorar_id:
+            duplicada = duplicada.filter(Chave.id != ignorar_id)
+        if duplicada.first():
+            erro = f'Já existe uma chave ativa chamada "{nome}".'
+    return nome, localizacao, erro
+
 
 @bp.route('/chaves/nova', methods=['GET', 'POST'])
 @login_required
-@active_required
+@admin_required
 def nova_chave():
-    if not current_user.is_admin:
-        flash('Acesso restrito a administradores.', 'danger')
-        return redirect(url_for('chaves.index'))
-
+    nome = localizacao = ''
     if request.method == 'POST':
-        nome = request.form.get('nome', '').strip()
-        if not nome:
-            flash('O nome da chave é obrigatório.', 'warning')
-        else:
-            db.session.add(Chave(nome=nome, status='Disponivel'))
+        nome, localizacao, erro = _ler_formulario_chave()
+        if not erro:
+            db.session.add(Chave(nome=nome, localizacao=localizacao or None))
             db.session.commit()
-            flash(f'Chave "{nome}" cadastrada com sucesso! 🔑', 'success')
+            flash(f'Chave "{nome}" cadastrada com sucesso!', 'success')
             return redirect(url_for('chaves.index'))
+        flash(erro, 'warning')
+    return render_template('chaves/cadastro_chave.html', editando=False, nome=nome, localizacao=localizacao)
 
-    return render_template('chaves/cadastro_chave.html')
 
+@bp.route('/chaves/editar/<int:chave_id>', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def editar_chave(chave_id):
+    chave = _chave_ativa_ou_404(chave_id)
+    nome, localizacao = chave.nome, chave.localizacao or ''
+    if request.method == 'POST':
+        nome, localizacao, erro = _ler_formulario_chave(ignorar_id=chave_id)
+        if not erro:
+            chave.nome, chave.localizacao = nome, localizacao or None
+            db.session.commit()
+            flash(f'Chave "{nome}" atualizada.', 'success')
+            return redirect(url_for('chaves.index'))
+        flash(erro, 'warning')
+    return render_template('chaves/cadastro_chave.html', editando=True, nome=nome, localizacao=localizacao)
 
-# ─── Excluir Chave ────────────────────────────────────────────────────────
 
 @bp.route('/chaves/excluir/<int:chave_id>', methods=['POST'])
 @login_required
-@active_required
+@admin_required
 def excluir_chave(chave_id):
-    if not current_user.is_admin:
-        flash('Acesso restrito a administradores.', 'danger')
-        return redirect(url_for('chaves.index'))
-
-    chave = db.get_or_404(Chave, chave_id)
-    if chave.status != 'Disponivel':
-        flash('Não é possível excluir uma chave em uso ou pendente.', 'warning')
-        return redirect(url_for('chaves.index'))
-
+    nome = _chave_ativa_ou_404(chave_id).nome
     try:
-        db.session.delete(chave)
-        db.session.commit()
-        flash(f'Chave "{chave.nome}" excluída com sucesso.', 'success')
-    except Exception:
-        db.session.rollback()
-        flash('Erro ao excluir. Pode haver registros históricos vinculados.', 'danger')
-
+        servico.arquivar(chave_id)
+        flash(f'Chave "{nome}" excluída. O histórico foi mantido.', 'success')
+    except servico.TransicaoInvalida:
+        flash('Não é possível excluir uma chave em uso ou pendente.', 'warning')
     return redirect(url_for('chaves.index'))
 
-
-# ─── Exportar PDF ─────────────────────────────────────────────────────────
 
 @bp.route('/exportar-pdf')
 @login_required
 @active_required
 def exportar_pdf():
-    try:
-        from app.utils.pdf import gerar_relatorio_pdf
+    periodo = _periodo()
+    if not periodo and (request.args.get('data_inicio') or request.args.get('data_fim')):
+        # Sem isto, um filtro inválido viraria um relatório completo sem aviso.
+        flash('Período inválido: confira as datas de início e fim.', 'warning')
+        return redirect(url_for('chaves.index'))
 
-        data_inicio_str = request.args.get('data_inicio')
-        data_fim_str    = request.args.get('data_fim')
-        periodo_texto   = 'Histórico Completo'
+    texto = 'Histórico Completo'
+    if periodo:
+        texto = f'{periodo[0]:%d/%m/%Y} a {periodo[1]:%d/%m/%Y}'
 
-        query = Movimentacao.query.order_by(Movimentacao.data_retirada.desc())
-
-        if data_inicio_str and data_fim_str:
-            try:
-                data_inicio = datetime.strptime(data_inicio_str, '%Y-%m-%d')
-                data_fim    = datetime.strptime(data_fim_str, '%Y-%m-%d') + timedelta(days=1)
-                query = query.filter(
-                    Movimentacao.data_retirada >= data_inicio,
-                    Movimentacao.data_retirada < data_fim
-                )
-                d_i = datetime.strptime(data_inicio_str, '%Y-%m-%d').strftime('%d/%m/%Y')
-                d_f = datetime.strptime(data_fim_str, '%Y-%m-%d').strftime('%d/%m/%Y')
-                periodo_texto = f'{d_i} a {d_f}'
-            except ValueError:
-                pass
-
-        movimentacoes = query.all()
-        pdf_bytes, filename = gerar_relatorio_pdf(movimentacoes, periodo_texto)
-
-        response = make_response(pdf_bytes)
-        response.headers['Content-Type'] = 'application/pdf'
-        response.headers['Content-Disposition'] = f'attachment; filename={filename}'
-        return response
-
-    except Exception:
-        # Loga o stack trace no servidor, mas nunca expõe detalhes internos
-        # (caminhos, mensagens de driver do banco, etc.) para o cliente.
-        current_app.logger.exception('Falha ao gerar relatório PDF')
-        return 'Não foi possível gerar o relatório. Tente novamente.', 500
+    pdf_bytes, filename = gerar_relatorio_pdf(_consulta_historico(periodo).all(), texto)
+    resposta = make_response(pdf_bytes)
+    resposta.headers['Content-Type'] = 'application/pdf'
+    resposta.headers['Content-Disposition'] = f'attachment; filename={filename}'
+    return resposta

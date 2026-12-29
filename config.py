@@ -9,36 +9,51 @@ load_dotenv()
 _DEV_SECRET_KEY = 'dev-only-insecure-secret-key'
 
 
-def _default_secret_key():
-    if os.environ.get('FLASK_DEBUG') == '1':
-        return _DEV_SECRET_KEY
-    return None
+def _secret_key():
+    chave = os.environ.get('SECRET_KEY')
+    if chave:
+        return chave
+    return _DEV_SECRET_KEY if os.environ.get('FLASK_DEBUG') == '1' else None
+
+
+def _database_uri():
+    uri = os.environ.get('DATABASE_URL') or 'sqlite:///banco_v3.db'
+    # Provedores entregam "postgres://"; o SQLAlchemy exige o driver explícito.
+    for prefixo in ('postgres://', 'postgresql://'):
+        if uri.startswith(prefixo):
+            return 'postgresql+psycopg://' + uri[len(prefixo):]
+    return uri
 
 
 class Config:
-    # None fora do modo debug: create_app() falha rápido se SECRET_KEY não
-    # vier do ambiente (veja .env.example), em vez de usar uma chave fixa
-    # em produção.
-    SECRET_KEY = os.environ.get('SECRET_KEY', _default_secret_key())
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL', 'sqlite:///banco_v3.db')
+    # None fora do modo debug: create_app() falha rápido em vez de usar uma
+    # chave fixa em produção.
+    SECRET_KEY = _secret_key()
+    SQLALCHEMY_DATABASE_URI = _database_uri()
+    SQLALCHEMY_ENGINE_OPTIONS = {'pool_pre_ping': True}
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    APP_TIMEZONE = os.environ.get('APP_TIMEZONE', 'America/Sao_Paulo')
+    PRAZO_PADRAO_HORAS = int(os.environ.get('PRAZO_PADRAO_HORAS', '8'))
 
     WTF_CSRF_ENABLED = True
     WTF_CSRF_TIME_LIMIT = 3600
 
-    PERMANENT_SESSION_LIFETIME = timedelta(days=30)
     SESSION_TOKEN_EXPIRY_DAYS = 30
-    # Máximo de sessões simultâneas por usuário
+    PERMANENT_SESSION_LIFETIME = timedelta(days=SESSION_TOKEN_EXPIRY_DAYS)
     MAX_SESSOES_POR_USUARIO = int(os.environ.get('MAX_SESSOES_POR_USUARIO', '10'))
 
-    # Cookies de sessão: HttpOnly sempre; Secure deve ser ativado atrás de HTTPS
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
     SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', '0') == '1'
 
-    # Limite de tamanho do corpo da requisição (1 MB): nenhuma rota do app
-    # espera upload de arquivo, então isso barra corpos anormalmente grandes
-    # (ex.: um campo de formulário gigante) antes de chegarem às views.
+    # Quantidade de proxies confiáveis à frente do app. Com 0, X-Forwarded-For
+    # é ignorado: qualquer cliente poderia forjá-lo e escapar do rate limit.
+    TRUSTED_PROXIES = int(os.environ.get('TRUSTED_PROXIES', '0'))
+
+    RATELIMIT_STORAGE_URI = os.environ.get('RATELIMIT_STORAGE_URI', 'memory://')
+
+    # Nenhuma rota recebe upload, então 1 MB já é folgado.
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', str(1024 * 1024)))
 
 
@@ -46,15 +61,14 @@ class TestConfig(Config):
     """Configuração usada pela suíte de testes (tests/conftest.py)."""
     SECRET_KEY = 'test-secret-key'
     # StaticPool mantém uma única conexão SQLite viva durante todo o teste;
-    # sem isso, cada nova conexão a "sqlite:///:memory:" cria um banco vazio
-    # diferente e os dados somem entre requisições.
+    # sem isso, cada nova conexão em memória cria um banco vazio diferente.
     SQLALCHEMY_DATABASE_URI = 'sqlite://'
     SQLALCHEMY_ENGINE_OPTIONS = {
         'poolclass': StaticPool,
         'connect_args': {'check_same_thread': False},
     }
+    APP_TIMEZONE = 'America/Sao_Paulo'
+    SESSION_COOKIE_SECURE = False
     WTF_CSRF_ENABLED = False
     TESTING = True
-    # Evita que os testes esbarrem no rate limit do login/registro ao
-    # rodar vários casos seguidos contra o mesmo client de teste.
     RATELIMIT_ENABLED = False

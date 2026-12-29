@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Nova Chave – Claviculário{% endblock %}
+{% block title %}{{ 'Editar' if editando else 'Nova' }} Chave – Claviculário{% endblock %}
 
 {% block extra_styles %}
 .form-page-wrap { max-width: 520px; margin: 0 auto; }
@@ -26,15 +26,15 @@
     <a href="{{ url_for('chaves.index') }}" class="btn-modern btn-modern-outline d-inline-flex mb-3" style="padding: 7px 14px; font-size: 0.82rem;">
         <i class="fas fa-arrow-left"></i> Voltar
     </a>
-    <div class="section-title mb-1">Cadastrar Nova Chave</div>
-    <div class="section-subtitle mb-4">Adicione uma nova chave ao sistema de controle</div>
+    <div class="section-title mb-1">{{ 'Editar Chave' if editando else 'Cadastrar Nova Chave' }}</div>
+    <div class="section-subtitle mb-4">{{ 'Atualize a identificação da chave' if editando else 'Adicione uma nova chave ao sistema de controle' }}</div>
 
     <div class="form-page-card">
         <div class="form-card-header">
             <div class="form-card-header-icon"><i class="fas fa-key"></i></div>
             <div>
                 <h5>Identificação da Chave</h5>
-                <p>A chave será criada automaticamente como "Disponível"</p>
+                <p>{{ 'O histórico da chave é mantido' if editando else 'A chave será criada como disponível' }}</p>
             </div>
         </div>
         <div class="form-card-body">
@@ -42,7 +42,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div>
                     <label class="field-label" for="nomeChave"><i class="fas fa-tag"></i> Nome / Identificação</label>
-                    <input type="text" name="nome" id="nomeChave" class="form-control"
+                    <input type="text" name="nome" id="nomeChave" class="form-control" value="{{ nome }}" maxlength="50"
                            placeholder="Ex: Laboratório de Química, Sala 302…"
                            autocomplete="off" required oninput="updatePreview(this.value)">
                     <div class="form-text">
@@ -59,17 +59,22 @@
                     </div>
                 </div>
 
+                <div class="mt-3">
+                    <label class="field-label" for="localizacao"><i class="fas fa-map-pin"></i> Localização no quadro (opcional)</label>
+                    <input type="text" name="localizacao" id="localizacao" class="form-control" value="{{ localizacao }}" maxlength="80" placeholder="Ex: Quadro A, gancho 12">
+                </div>
+
                 <div class="key-preview" id="keyPreview" style="opacity: 0.4;">
                     <div class="key-preview-icon"><i class="fas fa-key"></i></div>
                     <div class="key-preview-info">
                         <h6 id="previewName">Nome da Chave</h6>
-                        <small><i class="fas fa-circle" style="font-size:0.55rem;"></i> Disponível após cadastro</small>
+                        <small><i class="fas fa-circle" style="font-size:0.55rem;"></i> {{ 'Chave cadastrada' if editando else 'Disponível após cadastro' }}</small>
                     </div>
                 </div>
 
                 <div class="form-actions">
                     <button type="submit" class="btn-modern btn-modern-success w-100" style="height: 48px;">
-                        <i class="fas fa-plus-circle"></i> Cadastrar Chave
+                        <i class="fas fa-{{ 'check' if editando else 'plus-circle' }}"></i> {{ 'Salvar Alterações' if editando else 'Cadastrar Chave' }}
                     </button>
                     <a href="{{ url_for('chaves.index') }}" class="btn-modern btn-modern-outline w-100" style="height: 44px;">
                         Cancelar
@@ -89,6 +94,7 @@ function updatePreview(val) {
     name.textContent = val.trim() || 'Nome da Chave';
     preview.style.opacity = val.trim() ? '1' : '0.4';
 }
+updatePreview(document.getElementById('nomeChave').value);
 function setExample(el) {
     const text = el.textContent.trim();
     const input = document.getElementById('nomeChave');
